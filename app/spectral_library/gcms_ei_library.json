@@ -1,0 +1,51 @@
+{
+  "name": "MoNA GC-MS spectra, electron ionization, nominal mass",
+  "source": "MassBank of North America (MoNA) GC-MS Spectra export (JSON)",
+  "source_url": "https://mona.fiehnlab.ucdavis.edu/downloads",
+  "export_url": "https://mona.fiehnlab.ucdavis.edu/rest/downloads/retrieve/5c04e711-9b3f-4d1d-84f6-8c3803924252",
+  "export_sha256": "eb255ded978448c27b2620c9b6e3484cc7e0b3a06f5106331c002015d3169a74",
+  "downloaded": "2026-12-04",
+  "attribution": "MassBank of North America (MoNA), Fiehn Lab, UC Davis, https://mona.fiehnlab.ucdavis.edu. Spectra contributed by MassBank (Europe/Japan), HMDB, FiehnLib, NIST plant metabolites and other contributors; see each record's library_id.",
+  "license": "Mixed, per record (see licenses). MassBank records carry their own CC license; records without one fall under MoNA's CC BY 4.0. Derived spectra keep each record's license and attribution.",
+  "licenses": {
+    "CC BY-NC-SA": 10939,
+    "CC BY 4.0 (MoNA default)": 2130,
+    "HMDB terms (non-commercial; cite HMDB)": 1278,
+    "CC BY-SA": 1136,
+    "CC BY": 55
+  },
+  "libraries": {
+    "MassBank": 12130,
+    "HMDB": 1278,
+    "FiehnLib": 899,
+    "Plant Metabolites NIST": 528,
+    "MoNA": 421,
+    "Volatile FiehnLib": 212,
+    "Experimental GC-HRMS EI Spectral Library for Honey Bee and Dairy Compounds": 70
+  },
+  "excluded_licenses": [],
+  "export_records": 19735,
+  "records": 15538,
+  "records_with_inchikey": 15522,
+  "distinct_inchikeys": 10324,
+  "skipped": {
+    "exact duplicate": 3046,
+    "chemical ionization": 742,
+    "not EI": 256,
+    "ms/ms": 142,
+    "negative mode": 8,
+    "in-silico": 1,
+    "no compound name": 1,
+    "fewer than 3 peaks": 1
+  },
+  "processing": {
+    "binning": "nominal mass (m/z rounded to nearest integer, intensities summed)",
+    "max_mz": 700,
+    "max_peaks_per_spectrum": 50,
+    "min_peaks_per_spectrum": 3,
+    "intensity_scale": "base peak = 999, integers"
+  },
+  "file": "gcms_ei_library.npz",
+  "file_bytes": 1572786,
+  "sha256": "2a112ed71f3debcbe8fb06fc29c2c03eecd19ddb1b395cbf0edcb367ce7ddd38"
+}

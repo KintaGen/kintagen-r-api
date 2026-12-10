@@ -1,49 +1,41 @@
-# KintaGen R-API Worker
+# KintaGen analysis worker (Python)
 
-This repository contains the backend asynchronous worker for the KintaGen platform. Built to handle heavy scientific computations, it combines the speed of Node.js for API routing and asynchronous job management with the analytical power of R for processing raw scientific data (like NMR and GC-MS).
+FastAPI worker that runs KintaGen's analyses: **GC-MS** (`.mzML` / `.mzML.gz`: peak detection, integration, identification with a local EI library and PubChem, comparison of 2+ samples) and **LD50 / dose-response** (CSV, TSV, XLSX). The analysis modules are shared with Invoka. It replaces the former Node.js + R worker.
 
-It is designed to be deployed as a Docker container, often managed alongside Vercel serverless functions, Redis, and QStash, acting as the dedicated muscle for tasks that exceed standard serverless execution limits.
+The app ([kintagen-vite-app](../kintagen-vite-app)) uploads inputs to Vercel Blob and calls `/api/jobs/create`, which queues the job in **QStash**. QStash calls this worker's `POST /process-job`. The worker runs the analysis, posts the result to the app's `/api/jobs/update`, deletes the uploaded inputs from Blob, then answers QStash.
 
-## Architecture & Workflow
+## Routes
 
-The worker is a Node.js Express server (`server.js`) wrapped around native R scripts. It securely receives job payloads from the KintaGen frontend (via a task queue), downloads the necessary data from IPFS (Pinata/Lighthouse) or Vercel Blob into a secure temporary environment, and spawns synchronous R child processes to perform the calculations.
+| Route | Use |
+| --- | --- |
+| `GET /healthcheck` | `{"status":"OK"}` |
+| `POST /process-job` | Called by QStash. Requires `X-Worker-Secret`. Answers when the job has finished |
+| `POST /analyze/gcms`, `POST /analyze/ld50` | Direct upload, for local testing |
 
-1.  **Job Reception:** The `/process-job` endpoint receives a POST request containing the job ID, analysis type (`xcms`, `drc`, `nmr`), and the target file URLs. Access is strictly controlled via `WORKER_SECRET`.
-2.  **Data Fetching:** The Node.js server seamlessly downloads the target datasets to temporary local storage (`os.tmpdir()`).
-3.  **R Execution:** The appropriate native R script is executed as a child process, parsing the data and performing complex calculations.
-4.  **Post-Processing & Identification (GC-MS):** For GC-MS workflows, the Node worker intercepts the top extracted spectra and asynchronously calls the MoNA (Massbank of North America) API (`identifySinglePeak`) to match spectra against known library compounds.
-5.  **Status Reporting:** Upon completion (or failure), the worker updates the Vercel/Redis status API and aggressively cleans up all local temporary files to ensure stateless execution.
+`/process-job` runs the job inside the request, because a Vercel function stops once it answers. The app sets QStash's timeout (`WORKER_TIMEOUT_SECONDS`, default 300 s) and 2 retries. Before running, the worker reads `/api/jobs/status/<id>` and skips a job that already finished, so a retry never runs an analysis twice. A failed analysis is reported to the app and still answers 200, so QStash does not retry it.
 
-## Supported Analyses
+## Deploy on Vercel
 
-Currently, the worker natively supports three major pipelines via dedicated R scripts:
+The worker is its own Vercel project (FastAPI, detected from `app/main.py`; dependencies come from `pyproject.toml`).
 
-*   **`drc_analysis.R` (LD50):** Performs classical LD₅₀ / ED₅₀ dose-response modelling using the `drc` package. Emits statistical estimates, confidence intervals, and a base64 encoded PNG plot.
-*   **`xcms_analysis.R` (GC-MS):** Executes a full untargeted GC-MS pipeline on `.mzML` or `.CDF` files leveraging the `xcms` Bioconductor package. It handles peak detection, centroiding, and retention time alignment.
-*   **`nmr1d_analysis.R` (NMR):** Processes raw 1H-NMR Bruker directories. It performs automatic phase and baseline correction, generating fitted plots and calibration zooms.
+1. From this folder: `vercel link` (create a new project, e.g. `kintagen-analysis`), then `vercel deploy --prod`.
+2. Set its environment variables (Production and Preview):
+   - `WORKER_SECRET`: the same value as the app's `WORKER_SECRET`.
+   - `VERCEL_STATUS_UPDATE_URL`: `https://<app domain>/api/jobs/update`.
+   - `BLOB_READ_WRITE_TOKEN`: the app's Blob store token, so inputs are deleted after each job.
+   - Optional: `PUBCHEM_LOOKUPS`, `LIBRARY_MIN_SCORE`, `MONA_ONLINE`, `DEFAULT_NOISE_THRESHOLD_PERCENT`, `MAX_DOWNLOAD_MB` (see `.env.example`).
+3. In the app's project set `NODE_WORKER_URL=https://<worker domain>` and redeploy the app.
+4. Check `https://<worker domain>/healthcheck`, then run one GC-MS analysis from the app.
 
-## Docker Environment
+Limits on Vercel: one job must finish within the function's time limit (300 s by default with Fluid compute; Pro plans can raise `maxDuration`, then raise `WORKER_TIMEOUT_SECONDS` in the app to match). Inputs are limited to `MAX_DOWNLOAD_MB` (default 200 on Vercel).
 
-Because scientific R packages often require complex system-level dependencies, this API is packaged in a robust Docker image based on `rocker/r-ver:4.3.2`.
+## Run locally
 
-The `Dockerfile` handles the installation of:
-*   **System Libraries:** `libnetcdf-dev`, `libhdf5-dev`, `libglpk-dev`, `libfftw3-dev` (essential for mass-spec and Fourier transform operations).
-*   **CRAN & Bioconductor Packages:** Standard scientific packages including `xcms`, `drc`, `ggplot2`, and `Rnmr1D` (installed directly from GitHub).
-*   **Node.js Runtime:** Integrates Node 20.x alongside R to run the Express API wrapper safely within the same container.
+```bash
+pip install -e '.[dev]'
+cp .env.example .env   # set WORKER_SECRET and VERCEL_STATUS_UPDATE_URL
+uvicorn app.main:app --port 8000
+python -m pytest
+```
 
-## Local Development
-
-To run this worker locally for development or testing:
-
-1.  **Environment Setup:** Create a `.env` file referencing the `.env.example` structure in the main application. You will minimally need a dummy `WORKER_SECRET` and `PORT`.
-2.  **Install Node Dependencies:**
-    ```bash
-    npm install
-    ```
-3.  **Install R Dependencies:** Ensure you have R (v4.3+) installed locally with the required packages (`drc`, `xcms`, `BiocManager`, etc.) as defined in the Dockerfile.
-4.  **Start the Server:**
-    ```bash
-    node server.js
-    ```
-
-The API will expose a `/healthcheck` route and the secured `/process-job` endpoint on the configured port.
+Or `docker compose up --build` (see `docker-compose.yml`). Locally, QStash's dev server must reach the worker: set the app's `NODE_WORKER_URL=http://localhost:8000`.

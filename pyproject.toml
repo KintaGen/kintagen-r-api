@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kintagen-python-api"
+version = "2.0.0"
+description = "Pure-Python GC-MS and LD50 Dose-Response worker for KintaGen using Invoka analysis modules"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "numpy>=1.26.0,<3.0.0",
+    "scipy>=1.11.0,<2.0.0",
+    "openpyxl>=3.1.0,<4.0.0",
+    "python-dotenv>=1.0.0,<2.0.0",
+    "python-multipart>=0.0.9,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["spectral_library/*.npz", "spectral_library/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

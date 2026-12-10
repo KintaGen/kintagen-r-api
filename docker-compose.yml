@@ -1,0 +1,14 @@
+# Local development: runs the worker with the secrets from .env.
+#
+#   docker compose up --build
+#
+# Host networking lets the container reach `vercel dev` on localhost:3000
+# (VERCEL_STATUS_UPDATE_URL) and lets the QStash dev server reach the worker on
+# localhost:8000 (NODE_WORKER_URL in kintagen-vite-app/.env). Linux only.
+services:
+  api:
+    build: .
+    image: kintagen-r-api:latest
+    env_file: .env
+    network_mode: host
+    restart: unless-stopped
