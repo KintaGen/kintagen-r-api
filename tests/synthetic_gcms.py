@@ -54,21 +54,40 @@ def make_compounds(n: int, seed: int = 7, run_seconds: float = 600.0) -> list[Co
     return out
 
 
-def _encode(values: np.ndarray) -> str:
-    return base64.b64encode(zlib.compress(np.asarray(values, dtype="<f8").tobytes())).decode("ascii")
+_FLOAT_CV = {
+    64: '<cvParam accession="MS:1000523" name="64-bit float"/>',
+    32: '<cvParam accession="MS:1000521" name="32-bit float"/>',
+}
 
 
-def write_run(path: Path, design: RunDesign, *, scale: dict[int, float] | None = None, jitter: float = 0.0, seed: int = 0) -> Path:
+def _encode(values: np.ndarray, precision: int = 64) -> str:
+    dtype = "<f8" if precision == 64 else "<f4"
+    return base64.b64encode(zlib.compress(np.asarray(values, dtype=dtype).tobytes(), 9)).decode("ascii")
+
+
+def write_run(
+    path: Path,
+    design: RunDesign,
+    *,
+    scale: dict[int, float] | None = None,
+    jitter: float = 0.0,
+    seed: int = 0,
+    overall: float = 1.0,
+    precision: int = 64,
+) -> Path:
     """Write one run. `scale` maps compound index -> abundance factor; `jitter` is the relative SD
-    of random per-compound variation (replicate noise)."""
+    of random per-compound variation (replicate noise); `overall` scales every compound (e.g. a
+    different injection volume). `precision=32` writes 32-bit arrays with whole-number
+    intensities, for small example files."""
     rng = np.random.default_rng(seed)
     scale = scale or {}
     factors = np.array(
         [
-            scale.get(i, 1.0) * (max(0.05, 1.0 + rng.normal(0.0, jitter)) if jitter else 1.0)
+            overall * scale.get(i, 1.0) * (max(0.05, 1.0 + rng.normal(0.0, jitter)) if jitter else 1.0)
             for i in range(len(design.compounds))
         ]
     )
+    float_cv = _FLOAT_CV[precision]
     times = np.arange(0.0, design.run_seconds, design.scan_interval)
     parts = [
         '<?xml version="1.0" encoding="utf-8"?>\n<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">\n'
@@ -93,6 +112,8 @@ def write_run(path: Path, design: RunDesign, *, scale: dict[int, float] | None =
             ions[int(m)] = ions.get(int(m), 0.0) + float(rng.uniform(0.2, 1.0) * design.noise_level)
         mz = np.array(sorted(ions), dtype=np.float64)
         it = np.array([ions[int(m)] for m in mz], dtype=np.float64)
+        if precision == 32:
+            it = np.maximum(np.round(it), 1.0)
         parts.append(
             f'<spectrum index="{k}" id="scan={k + 1}" defaultArrayLength="{mz.size}">'
             '<cvParam accession="MS:1000511" name="ms level" value="1"/>'
@@ -100,12 +121,12 @@ def write_run(path: Path, design: RunDesign, *, scale: dict[int, float] | None =
             '<scanList count="1"><scan>'
             f'<cvParam accession="MS:1000016" name="scan start time" value="{t:.4f}" unitAccession="UO:0000010" unitName="second"/>'
             '</scan></scanList><binaryDataArrayList count="2">'
-            '<binaryDataArray><cvParam accession="MS:1000523" name="64-bit float"/>'
+            f'<binaryDataArray>{float_cv}'
             '<cvParam accession="MS:1000574" name="zlib compression"/>'
-            f'<cvParam accession="MS:1000514" name="m/z array"/><binary>{_encode(mz)}</binary></binaryDataArray>'
-            '<binaryDataArray><cvParam accession="MS:1000523" name="64-bit float"/>'
+            f'<cvParam accession="MS:1000514" name="m/z array"/><binary>{_encode(mz, precision)}</binary></binaryDataArray>'
+            f'<binaryDataArray>{float_cv}'
             '<cvParam accession="MS:1000574" name="zlib compression"/>'
-            f'<cvParam accession="MS:1000515" name="intensity array"/><binary>{_encode(it)}</binary></binaryDataArray>'
+            f'<cvParam accession="MS:1000515" name="intensity array"/><binary>{_encode(it, precision)}</binary></binaryDataArray>'
             "</binaryDataArrayList></spectrum>\n"
         )
     parts.append("</spectrumList></run>\n</mzML>\n")
