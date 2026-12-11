@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.doseresponse import analyze_dose_response_files
+from app.doseresponse_stats import add_statistics
 from app.gcms import analyze_gcms_files
 from app.library import identify_peaks, library_info
 from app.pubchem import add_pubchem_results
@@ -67,7 +68,8 @@ class ProcessJobRequest(BaseModel):
     noiseThresholdPercent: float | None = None
     identify: bool = True
     # Optional group label per file, in file order (e.g. ["control", "control", "treated"]).
-    # Files with the same label are replicates of one group.
+    # GC-MS: files with the same label are replicates of one group.
+    # Dose-response: the name of each file's curve in the comparison.
     groups: list[str] | None = None
 
 
@@ -115,11 +117,18 @@ async def _run_gcms(
 
 
 async def _run_doseresponse(
-    paths: list[Path], display_names: list[str]
+    paths: list[Path], display_names: list[str], labels: list[str] | None = None
 ) -> dict[str, Any]:
-    output = await asyncio.to_thread(
-        analyze_dose_response_files, paths, display_names
-    )
+    """Fit every file, then add LD10/50/90 per file and, for 2+ files, the curve comparison.
+
+    `labels` (one per file, e.g. the job's `groups`) name the samples in the comparison;
+    without them each sample is named after its file.
+    """
+    def run() -> dict[str, Any]:
+        result = analyze_dose_response_files(paths, display_names)
+        return add_statistics(result, clean_groups(labels, len(paths)))
+
+    output = await asyncio.to_thread(run)
     if output.get("status") != "success":
         raise RuntimeError(output.get("error") or "Dose-response analysis failed.")
 
@@ -213,7 +222,9 @@ async def _process_worker_job(payload: ProcessJobRequest, settings: Settings) ->
                     job_id,
                     len(downloaded_paths),
                 )
-                output = await _run_doseresponse(downloaded_paths, display_names)
+                output = await _run_doseresponse(
+                    downloaded_paths, display_names, labels=payload.groups
+                )
 
             logger.info("[%s] Analysis completed successfully.", job_id)
             await update_vercel_status(
@@ -332,6 +343,7 @@ async def analyze_gcms_direct(
 @app.post("/analyze/ld50")
 async def analyze_ld50_direct(
     files: Annotated[list[UploadFile], File(...)],
+    labels: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     """Direct synchronous LD50 / dose-response endpoint for local testing."""
     if not files:
@@ -350,7 +362,9 @@ async def analyze_ld50_direct(
             temp_paths.append(local_path)
             display_names.append(orig_name)
 
-        return await _run_doseresponse(temp_paths, display_names)
+        return await _run_doseresponse(
+            temp_paths, display_names, labels=labels.split(",") if labels else None
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
