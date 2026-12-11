@@ -66,6 +66,17 @@ class ProcessJobRequest(BaseModel):
     inputDataHash: str | None = None
     noiseThresholdPercent: float | None = None
     identify: bool = True
+    # Optional group label per file, in file order (e.g. ["control", "control", "treated"]).
+    # Files with the same label are replicates of one group.
+    groups: list[str] | None = None
+
+
+def clean_groups(groups: list[str] | None, file_count: int) -> list[str] | None:
+    """Group labels, one per file, trimmed to 40 characters; None when absent or the wrong length."""
+    if not groups or len(groups) != file_count:
+        return None
+    cleaned = [str(g).strip()[:40] for g in groups]
+    return cleaned if all(cleaned) else None
 
 
 def _safe_filename(name: str, fallback: str) -> str:
@@ -80,10 +91,12 @@ async def _run_gcms(
     identify: bool,
     settings: Settings,
     client: httpx.AsyncClient | None = None,
+    groups: list[str] | None = None,
 ) -> dict[str, Any]:
     output = await asyncio.to_thread(
         analyze_gcms_files, paths, noise_pct, display_names
     )
+    groups = clean_groups(groups, len(paths))
     if output.get("status") != "success":
         raise RuntimeError(output.get("error") or "GC-MS analysis failed.")
 
@@ -192,6 +205,7 @@ async def _process_worker_job(payload: ProcessJobRequest, settings: Settings) ->
                     payload.identify,
                     settings,
                     client=client,
+                    groups=payload.groups,
                 )
             else:
                 logger.info(
@@ -280,6 +294,7 @@ async def analyze_gcms_direct(
     files: Annotated[list[UploadFile], File(...)],
     noise_threshold_percent: Annotated[float, Form()] = 2.5,
     identify: Annotated[bool, Form()] = True,
+    groups: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     """Direct synchronous GC-MS endpoint for local testing."""
     if not files:
@@ -300,7 +315,12 @@ async def analyze_gcms_direct(
             display_names.append(orig_name)
 
         return await _run_gcms(
-            temp_paths, display_names, noise_threshold_percent, identify, settings
+            temp_paths,
+            display_names,
+            noise_threshold_percent,
+            identify,
+            settings,
+            groups=groups.split(",") if groups else None,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
