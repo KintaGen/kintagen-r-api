@@ -14,6 +14,13 @@ The app ([kintagen-vite-app](../kintagen-vite-app)) uploads inputs to Vercel Blo
 
 `/process-job` runs the job inside the request, because a Vercel function stops once it answers. The app sets QStash's timeout (`WORKER_TIMEOUT_SECONDS`, default 300 s) and 2 retries. Before running, the worker reads `/api/jobs/status/<id>` and skips a job that already finished, so a retry never runs an analysis twice. A failed analysis is reported to the app and still answers 200, so QStash does not retry it.
 
+## GC-MS: are the samples different?
+
+With 2 to 10 runs, `app/gcms_stats.py` adds two result keys (`app/gcms.py` and `app/comparison.py` stay identical to Invoka's; `results.comparison` still compares the first two runs):
+
+- `multi_comparison`: similarity of every pair of runs (TIC Pearson r, Total Ion Spectrum cosine, shared peaks, matched-peak spectral cosine, peak-profile similarity), average-linkage clustering, a PCA of the runs, and a feature table: the peaks of all runs aligned by retention time (±0.1 min after the alignment shift) and spectrum, with each run's area %.
+- `group_statistics`: when the job has `groups` (one label per file; the same label = replicates), PERMANOVA on Bray-Curtis distances (exact over every regrouping when there are at most 10,000, else 999 seeded permutations), per-peak Welch t-test (2 groups) or one-way ANOVA (3+) on log2 area % with Benjamini-Hochberg FDR, and a plain-language verdict. It also reports the smallest p the design can reach: 2 vs 2 runs can never give p < 0.05. Without groups it says so and gives no p-values.
+
 ## Deploy on Vercel
 
 The worker is its own Vercel project (FastAPI, detected from `app/main.py`; dependencies come from `pyproject.toml`).

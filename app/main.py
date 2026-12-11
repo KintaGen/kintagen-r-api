@@ -25,8 +25,8 @@ from pydantic import BaseModel
 from app.config import Settings, get_settings
 from app.doseresponse import analyze_dose_response_files
 from app.doseresponse_stats import add_statistics
-from app.gcms import analyze_gcms_files
-from app.library import identify_peaks, library_info
+from app.gcms_stats import analyze_gcms_files_with_tis, compute_gcms_statistics, groups_for_samples
+from app.library import identify_peaks, library_info, match_spectra
 from app.pubchem import add_pubchem_results
 from app.storage import (
     delete_from_blob,
@@ -95,8 +95,8 @@ async def _run_gcms(
     client: httpx.AsyncClient | None = None,
     groups: list[str] | None = None,
 ) -> dict[str, Any]:
-    output = await asyncio.to_thread(
-        analyze_gcms_files, paths, noise_pct, display_names
+    output, tis_arrays = await asyncio.to_thread(
+        analyze_gcms_files_with_tis, paths, noise_pct, display_names
     )
     groups = clean_groups(groups, len(paths))
     if output.get("status") != "success":
@@ -108,12 +108,45 @@ async def _run_gcms(
             results.get("top_spectra_data") or [], settings
         )
         results["spectral_library"] = library_info()
-        if settings.pubchem_lookups:
-            await add_pubchem_results(results, paths[0], settings, client=client)
     else:
         results["library_matches"] = []
 
+    await _add_multi_sample_statistics(results, tis_arrays, display_names, groups, identify, settings)
+
+    if identify and settings.pubchem_lookups:
+        await add_pubchem_results(results, paths[0], settings, client=client)
+
     return output
+
+
+async def _add_multi_sample_statistics(
+    results: dict[str, Any],
+    tis_arrays: list[Any],
+    display_names: list[str],
+    groups: list[str] | None,
+    identify: bool,
+    settings: Settings,
+) -> None:
+    """results.multi_comparison and results.group_statistics (None for a single run). A failure
+    here is reported as a warning: the peaks and the two-run comparison are still returned."""
+    samples = results.get("samples") or []
+    sample_groups = groups_for_samples(samples, display_names, groups)
+    matcher = (lambda spectra: match_spectra(spectra, settings.library_min_score)) if identify else None
+    try:
+        stats = await asyncio.to_thread(
+            compute_gcms_statistics,
+            samples,
+            tis_arrays,
+            sample_groups,
+            results.get("library_matches"),
+            matcher,
+        )
+    except Exception as exc:  # never lose the analysis over the extra statistics
+        logger.exception("Multi-sample statistics failed")
+        stats = {"multi_comparison": None, "group_statistics": None}
+        results.setdefault("warnings", []).append(f"Multi-sample statistics failed: {exc}")
+    results["multi_comparison"] = stats["multi_comparison"]
+    results["group_statistics"] = stats["group_statistics"]
 
 
 async def _run_doseresponse(
