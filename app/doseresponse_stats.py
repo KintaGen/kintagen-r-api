@@ -623,7 +623,7 @@ def _verdict(
         else:
             lines.append(
                 f"The slopes differ (parallelism {_p_text(par['p_value'])}), so how much more potent one "
-                "file is depends on the response level; compare LD10, LD50 and LD90 separately."
+                "curve is depends on the response level; compare LD10, LD50 and LD90 separately."
                 .replace("LD", prefix)
             )
             ordered = sorted((r for r in ld50_rows if r["significant"]),
